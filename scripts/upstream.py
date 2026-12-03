@@ -12,6 +12,9 @@ and how new versions are found.
       DIR/SOURCES.txt (file, sha256, signing key file).
   upstream.py validate
       Fails when a value in pins.env doesn't have its expected shape.
+  upstream.py verify-change BASE_PINS
+      Fails when pins.env, compared to BASE_PINS, moves a component back or
+      to a release younger than the cooldown (CI, for pull requests).
   upstream.py version TOOL | inputs TOOL | components TOOL | pins TOOL
 
 Only the Python standard library and gpg/gpgv; runs on the CI runner, not in
@@ -48,8 +51,10 @@ TOOLS = {
 VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+)*$")
 PIN_SHAPES = {
     "ALPINE_IMAGE": re.compile(r"^alpine:[0-9.]+@sha256:[0-9a-f]{64}$"),
+    "TEST_IMAGE": re.compile(r"^debian:[a-z]+-slim@sha256:[0-9a-f]{64}$"),
     "BASH_PATCHLEVEL": re.compile(r"^[0-9]{1,3}$"),
 }
+IMAGES = ("ALPINE_IMAGE", "TEST_IMAGE")
 
 
 def read_pins():
@@ -272,12 +277,62 @@ def validate():
         shape = PIN_SHAPES.get(c["pin"], VERSION_RE)
         if not shape.match(v):
             bad.append(f"{c['pin']}={v!r}")
-    if not PIN_SHAPES["ALPINE_IMAGE"].match(pins.get("ALPINE_IMAGE", "")):
-        bad.append(f"ALPINE_IMAGE={pins.get('ALPINE_IMAGE')!r} (must be the official alpine image, pinned by digest)")
-    known = {c["pin"] for c in COMPONENTS.values()} | {"ALPINE_IMAGE"}
+    for k in IMAGES:
+        if not PIN_SHAPES[k].match(pins.get(k, "")):
+            bad.append(f"{k}={pins.get(k)!r} (must be the official image, pinned by digest)")
+    known = {c["pin"] for c in COMPONENTS.values()} | set(IMAGES)
     bad += [f"{k} (unknown pin)" for k in pins if k not in known]
     if bad:
         raise SystemExit("pins.env: " + "; ".join(bad))
+
+
+def verify_change(base_file, cooldown_days):
+    """What a change to pins.env may do without a code owner (pins.env has
+    none, so this check is its only gate): move a component forward, to a
+    release older than the cooldown, and move the images to another
+    digest of the same official image, not to an older version. A downgrade
+    (an old, vulnerable release is still validly signed) or a release
+    younger than the cooldown fails here; merging it anyway takes an
+    admin's decision."""
+    base = {}
+    with open(base_file) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                k, _, v = line.partition("=")
+                base[k] = v
+    pins = read_pins()
+    now = dt.datetime.now(dt.timezone.utc)
+    bad = []
+    if set(base) != set(pins):
+        bad.append(f"pins added or removed: {sorted(set(base) ^ set(pins))}")
+    # The build image's tag is a version (alpine:3.24.4); the test image's a
+    # Debian codename, where only the digest moves.
+    tag = lambda ref: ref.split(":", 1)[1].split("@")[0]
+    old, new = base.get("ALPINE_IMAGE", ""), pins.get("ALPINE_IMAGE", "")
+    if old != new and vtuple(tag(new)) < vtuple(tag(old)):
+        bad.append(f"ALPINE_IMAGE: {old} -> {new} is a downgrade")
+    old, new = base.get("TEST_IMAGE", ""), pins.get("TEST_IMAGE", "")
+    if old != new and tag(old) != tag(new):
+        bad.append(f"TEST_IMAGE: {tag(old)} -> {tag(new)} is another Debian release")
+    for name, c in COMPONENTS.items():
+        k = c["pin"]
+        old, new = base.get(k), pins.get(k)
+        if old == new:
+            continue
+        new_bash = k == "BASH_PATCHLEVEL" and base.get("BASH_VERSION") != pins.get("BASH_VERSION")
+        if vtuple(new) < vtuple(old) and not new_bash:
+            bad.append(f"{k}: {old} -> {new} is a downgrade")
+            continue
+        published = c["releases"](pins).get(new)
+        if published is None:
+            bad.append(f"{k}={new}: no such release upstream")
+        elif now - published < dt.timedelta(days=cooldown_days):
+            bad.append(f"{k}={new}: released {published:%Y-%m-%d %H:%M} UTC, younger than the {cooldown_days}-day cooldown")
+        else:
+            print(f"{k}: {old} -> {new} (released {published:%Y-%m-%d})")
+    if bad:
+        raise SystemExit("pins.env change needs a code owner's decision:\n  " + "\n  ".join(bad))
 
 
 def tool_pins(tool):
@@ -314,6 +369,9 @@ def main():
     f.add_argument("dir")
     f.add_argument("--musl")
     sub.add_parser("validate")
+    v = sub.add_parser("verify-change")
+    v.add_argument("base", help="pins.env of the branch the change goes into")
+    v.add_argument("--cooldown-days", type=float, default=COOLDOWN_DAYS)
     for name in ("version", "inputs", "components", "pins"):
         s = sub.add_parser(name)
         s.add_argument("tool", choices=TOOLS)
@@ -324,6 +382,9 @@ def main():
         fetch(a.tool, a.dir, a.musl)
     elif a.cmd == "validate":
         validate()
+    elif a.cmd == "verify-change":
+        validate()
+        verify_change(a.base, a.cooldown_days)
     elif a.cmd == "version":
         print(TOOLS[a.tool]["version"].format(**read_pins()))
     elif a.cmd == "inputs":

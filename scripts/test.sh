@@ -10,6 +10,7 @@ tool=$1 path=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(python3 "$root/scripts/upstream.py" version "$tool")
 alpine=$(sed -n 's/^ALPINE_IMAGE=//p' "$root/pins.env")
+debian=$(sed -n 's/^TEST_IMAGE=//p' "$root/pins.env")
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -52,7 +53,7 @@ case "$tool" in
   *) echo "unknown tool $tool" >&2; exit 2 ;;
 esac
 
-for image in debian:trixie-slim "$alpine"; do
+for image in "$debian" "$alpine"; do
   echo ">>> $tool in $image"
   docker run --rm --user 1000:1000 -e HOME=/tmp -e VERSION="$version" \
     -e CURL_CA_BUNDLE=/etc/zdev/ca.pem \

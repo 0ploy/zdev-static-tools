@@ -9,17 +9,17 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The build image in pins.env, pinned by digest",
+      "description": "The build and test images in pins.env, pinned by digest",
       "managerFilePatterns": ["/^pins\\.env$/"],
       "matchStrings": [
-        "# renovate: datasource=docker\\nALPINE_IMAGE=(?<depName>[^:]+):(?<currentValue>[^@]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+        "# renovate: datasource=docker\\n[A-Z_]+_IMAGE=(?<depName>[^:]+):(?<currentValue>[^@]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
       "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
     {
-      "description": "The build image merges itself once CI passes (pins.env has no code owner); a new Alpine major waits for a review",
+      "description": "Image digests and minor versions merge once CI passes; a major waits for a review",
       "matchManagers": ["custom.regex"],
       "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
       "automerge": true,

@@ -1,8 +1,3 @@
-# Every change needs a code owner's review, except pins.env: new upstream
-# versions (scripts/upstream.py check) and the build image digest (Renovate)
-# merge themselves once CI passes. What a version means (where it is
-# downloaded from, which key must have signed it, how it is built) lives in
-# the owned files, so an unreviewed change can only pick another release
-# signed by the pinned keys.
+# pins.env is checked by CI (scripts/upstream.py verify-change) instead.
 *           @ThomasLohner
 /pins.env
