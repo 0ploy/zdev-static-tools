@@ -21,9 +21,9 @@ for tool in bash git curl; do
   src="$dist/sources-$group"
 
   # The latest release of this version, and whether it was built from the same inputs
-  last=$(gh release list --limit 200 --json tagName --jq '.[].tagName' |
+  last=$(gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' |
     grep -E "^$tool-$(echo "$version" | sed 's/\./\\./g')-[0-9]+$" | sort -t- -k3 -n | tail -1 || true)
-  if [ -n "$last" ] && gh release view "$last" --json body --jq .body | grep -q "^inputs: $inputs$"; then
+  if [ -n "$last" ] && gh release view "$last" -R "$GITHUB_REPOSITORY" --json body --jq .body | grep -q "^inputs: $inputs$"; then
     echo "$tool $version: unchanged since $last"
     continue
   fi
@@ -77,7 +77,7 @@ for tool in bash git curl; do
     echo "inputs: $inputs"
   } >"$out/notes.md"
 
-  (cd "$out" && gh release create "$tag" --target "$commit" --title "$tool $version ($n)" \
+  (cd "$out" && gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$commit" --title "$tool $version ($n)" \
     --notes-file notes.md $(ls | grep -v '^notes.md$'))
   for f in "$out"/*; do
     case $f in */notes.md | */checksums.txt) ;; *) subjects="$subjects$f
