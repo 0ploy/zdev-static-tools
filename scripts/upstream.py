@@ -32,6 +32,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,10 +74,18 @@ def vtuple(v):
     return tuple(int(x) for x in v.split("."))
 
 
-def get(url):
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read()
+def get(url, attempts=4):
+    """GET with retries: runners and mirrors have short network hiccups."""
+    for i in range(attempts):
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read()
+        except (OSError, urllib.error.URLError) as e:
+            if i == attempts - 1:
+                raise SystemExit(f"{url}: {e}")
+            print(f"{url}: {e}, retrying", file=sys.stderr)
+            time.sleep(5 * (i + 1))
 
 
 MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
