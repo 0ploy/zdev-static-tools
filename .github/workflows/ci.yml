@@ -1,8 +1,7 @@
 name: CI
 
-# Every pull request builds and tests everything. "ci-ok" is the one check
-# the main branch requires: an upstream bump (scripts/upstream.py check) or a
-# build image bump (Renovate) merges itself once it passes.
+# Every pull request builds and tests everything. "ci-ok" is the check the
+# main branch requires.
 
 on:
   pull_request:
@@ -22,11 +21,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Pins and scripts
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 scripts/upstream.py validate
           sh -n scripts/*.sh
           python3 -m py_compile scripts/upstream.py
+          if [ -n "$BASE" ]; then
+            git show "$BASE:pins.env" > base-pins.env
+            python3 scripts/upstream.py verify-change base-pins.env
+          fi
 
   build:
     uses: ./.github/workflows/build.yml

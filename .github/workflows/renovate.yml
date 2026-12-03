@@ -1,8 +1,7 @@
 name: Renovate
 
-# Self-hosted Renovate (renovate.json) for what scripts/upstream.py doesn't
-# track: the build image's digest and the workflows' actions. Acts as our
-# GitHub App zdev-renovate, like the upstream check.
+# Self-hosted Renovate (renovate.json): the images and the workflows'
+# actions. The app's key is an environment secret that only main can use.
 
 on:
   schedule:
@@ -18,6 +17,7 @@ concurrency:
 jobs:
   renovate:
     runs-on: ubuntu-24.04
+    environment: automation
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

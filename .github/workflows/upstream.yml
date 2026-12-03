@@ -1,13 +1,7 @@
 name: Upstream
 
-# Hourly: looks for new upstream releases (scripts/upstream.py check: only
-# releases older than the cooldown) and proposes each as a pull request
-# (scripts/propose.sh). Run it by hand with skip_cooldown for an urgent
-# security release: a person decides that, no code changes.
-#
-# Acts as our GitHub App zdev-renovate (vars.RENOVATE_APP_CLIENT_ID,
-# secrets.RENOVATE_APP_PRIVATE_KEY): its pull requests run CI and can merge
-# themselves, which ones opened with GITHUB_TOKEN couldn't.
+# Looks for new upstream releases and proposes each as a pull request.
+# The app's key is an environment secret that only main can use.
 
 on:
   schedule:
@@ -32,6 +26,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    environment: automation
     steps:
       - id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
