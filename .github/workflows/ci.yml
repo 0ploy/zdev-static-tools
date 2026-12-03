@@ -1,0 +1,42 @@
+name: CI
+
+# Every pull request builds and tests everything. "ci-ok" is the one check
+# the main branch requires: an upstream bump (scripts/upstream.py check) or a
+# build image bump (Renovate) merges itself once it passes.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pins and scripts
+        run: |
+          python3 scripts/upstream.py validate
+          sh -n scripts/*.sh
+          python3 -m py_compile scripts/upstream.py
+
+  build:
+    uses: ./.github/workflows/build.yml
+
+  ci-ok:
+    if: always()
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All jobs passed
+        run: |
+          test "${{ needs.validate.result }}" = success
+          test "${{ needs.build.result }}" = success

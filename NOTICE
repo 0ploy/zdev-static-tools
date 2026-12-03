@@ -1,0 +1,20 @@
+The MIT license in LICENSE covers this repository's own files (scripts,
+workflows, documentation). The released binaries are built from the
+following upstream projects and are under their licenses. Each release
+attaches <tag>-sources.tar.gz: every upstream source file the binaries were
+built from (with its signature) and this repository's scripts at the commit
+that built them, which together are the complete corresponding source.
+
+bash      GPL-3.0-or-later                        https://www.gnu.org/software/bash/
+git       GPL-2.0-only                            https://git-scm.com/
+curl      curl (MIT-style)                        https://curl.se/
+GnuTLS    LGPL-2.1-or-later (the library)         https://gnutls.org/
+libtasn1  LGPL-2.1-or-later                       https://www.gnu.org/software/libtasn1/
+nettle    LGPL-3.0-or-later OR GPL-2.0-or-later   https://www.lysator.liu.se/~nisse/nettle/
+GMP       LGPL-3.0-or-later OR GPL-2.0-or-later   https://gmplib.org/
+zlib      Zlib                                    https://zlib.net/
+musl      MIT                                     https://musl.libc.org/
+
+git is GPL-2.0-only, so everything linked into it must be compatible with
+that license: that is why git and curl use GnuTLS (and nettle and GMP under
+their GPL-2.0-or-later option), not OpenSSL (Apache-2.0).

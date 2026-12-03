@@ -1,0 +1,74 @@
+name: Build
+
+# Builds and tests every tool for both architectures on native runners, from
+# sources whose signatures scripts/upstream.py checked against keys/. Called
+# by ci.yml (pull requests) and release.yml (main). Never has write access.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.group }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: bash, tools: bash, fetch: bash, arch: amd64, runner: ubuntu-24.04 }
+          - { group: bash, tools: bash, fetch: bash, arch: arm64, runner: ubuntu-24.04-arm }
+          - { group: net, tools: git curl, fetch: git, arch: amd64, runner: ubuntu-24.04 }
+          - { group: net, tools: git curl, fetch: git, arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch and check sources
+        run: |
+          python3 scripts/upstream.py validate
+          image=$(sed -n 's/^ALPINE_IMAGE=//p' pins.env)
+          musl=$(docker run --rm "$image" sh -c 'apk info -v 2>/dev/null' | sed -n 's/^musl-\([0-9.]*\)-r[0-9]*$/\1/p')
+          test -n "$musl"
+          echo "$musl" > musl-version
+          python3 scripts/upstream.py fetch ${{ matrix.fetch }} src --musl "$musl"
+
+      - name: Build
+        run: |
+          image=$(sed -n 's/^ALPINE_IMAGE=//p' pins.env)
+          mkdir out
+          docker run --rm -v "$PWD/src:/src:ro" -v "$PWD/out:/out" -v "$PWD/scripts:/scripts:ro" \
+            "$image" sh /scripts/build-${{ matrix.group }}.sh /src /out
+
+      - name: Test
+        run: |
+          for tool in ${{ matrix.tools }}; do
+            case $tool in git) path=out/git ;; *) path=out/$tool ;; esac
+            scripts/test.sh "$tool" "$path"
+          done
+
+      - name: Package
+        run: |
+          mkdir dist
+          for tool in ${{ matrix.tools }}; do
+            case $tool in
+              git) tar -C out/git -czf dist/git-linux-${{ matrix.arch }}.tar.gz . ;;
+              *) cp out/$tool dist/$tool-linux-${{ matrix.arch }} ;;
+            esac
+          done
+          # The sources are the same for both architectures
+          if [ ${{ matrix.arch }} = amd64 ]; then
+            cp -R src dist/sources-${{ matrix.group }}
+            cp musl-version dist/sources-${{ matrix.group }}/
+          fi
+          ls -lR dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.group }}-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

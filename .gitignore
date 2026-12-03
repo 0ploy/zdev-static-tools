@@ -1,0 +1,6 @@
+/src/
+/out/
+/dist/
+/musl-version
+/proposals.json
+__pycache__/

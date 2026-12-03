@@ -1,0 +1,53 @@
+name: Release
+
+# Every change on main builds and tests everything again, then releases each
+# tool whose inputs (its components' pins, the build image, its build script)
+# differ from its latest release: tag <tool>-<version>-<n>, binaries for amd64
+# and arm64, their sources, checksums.txt and a build provenance attestation.
+# Only this workflow creates tags (the tag ruleset lets nothing else).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Release changed tools
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh dist
+
+      - name: Attest build provenance
+        if: steps.release.outputs.subjects != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.release.outputs.subjects }}

@@ -1,0 +1,65 @@
+name: Upstream
+
+# Hourly: looks for new upstream releases (scripts/upstream.py check: only
+# releases older than the cooldown) and proposes each as a pull request
+# (scripts/propose.sh). Run it by hand with skip_cooldown for an urgent
+# security release: a person decides that, no code changes.
+#
+# Acts as our GitHub App zdev-renovate (vars.RENOVATE_APP_CLIENT_ID,
+# secrets.RENOVATE_APP_PRIVATE_KEY): its pull requests run CI and can merge
+# themselves, which ones opened with GITHUB_TOKEN couldn't.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Only this component (e.g. git); empty for all
+        required: false
+        default: ''
+      skip_cooldown:
+        description: Propose releases younger than the cooldown too
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.token.outputs.token }}
+
+      - name: Find new upstream releases
+        env:
+          COMPONENT: ${{ inputs.component }}
+          SKIP_COOLDOWN: ${{ inputs.skip_cooldown }}
+        run: |
+          set -- check
+          [ -n "${COMPONENT:-}" ] && set -- "$@" --only "$COMPONENT"
+          [ "${SKIP_COOLDOWN:-false}" = true ] && set -- "$@" --cooldown-days 0
+          python3 scripts/upstream.py "$@" > proposals.json
+          cat proposals.json
+
+      - name: Propose
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}[bot]" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+          scripts/propose.sh proposals.json
