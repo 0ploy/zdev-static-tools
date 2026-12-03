@@ -310,10 +310,10 @@ def verify_change(base_file, cooldown_days):
     # Debian codename, where only the digest moves.
     tag = lambda ref: ref.split(":", 1)[1].split("@")[0]
     old, new = base.get("ALPINE_IMAGE", ""), pins.get("ALPINE_IMAGE", "")
-    if old != new and vtuple(tag(new)) < vtuple(tag(old)):
+    if old and new and old != new and vtuple(tag(new)) < vtuple(tag(old)):
         bad.append(f"ALPINE_IMAGE: {old} -> {new} is a downgrade")
     old, new = base.get("TEST_IMAGE", ""), pins.get("TEST_IMAGE", "")
-    if old != new and tag(old) != tag(new):
+    if old and new and old != new and tag(old) != tag(new):
         bad.append(f"TEST_IMAGE: {tag(old)} -> {tag(new)} is another Debian release")
     for name, c in COMPONENTS.items():
         k = c["pin"]
