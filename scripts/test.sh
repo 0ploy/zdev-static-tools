@@ -67,8 +67,9 @@ case "$tool" in
     # <path> is the build's out dir (pi/glibc, pi/musl). The musl build gets
     # the C++ runtime as zdev gives it: Alpine's libstdc++ and libgcc_s (what
     # musl-runtime ships), on LD_LIBRARY_PATH for pi alone.
-    docker run --rm -v "$work:/w" "$alpine" sh -c \
-      'apk add -q libstdc++ >/dev/null && mkdir /w/lib && cp -L /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /w/lib/ && chmod -R a+rX /w/lib'
+    # (owned by the caller, so the cleanup can remove them on Linux too)
+    docker run --rm -v "$work:/w" -e OWNER="$(id -u):$(id -g)" "$alpine" sh -c \
+      'apk add -q libstdc++ >/dev/null && mkdir /w/lib && cp -L /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /w/lib/ && chmod -R a+rX /w/lib && chown -R "$OWNER" /w/lib'
     mount="$path/pi:/opt/t:ro"
     extra="-v $work/lib:/opt/lib:ro"
     script='

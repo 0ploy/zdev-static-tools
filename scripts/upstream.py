@@ -519,7 +519,7 @@ def verify_change(base_file, cooldown_days):
     for name, c in COMPONENTS.items():
         k = c["pin"]
         old, new = base.get(k), pins.get(k)
-        if old == new:
+        if old == new or old is None or new is None:  # added or removed: reported above
             continue
         new_bash = k == "BASH_PATCHLEVEL" and base.get("BASH_VERSION") != pins.get("BASH_VERSION")
         if vtuple(new) < vtuple(old) and not new_bash:
