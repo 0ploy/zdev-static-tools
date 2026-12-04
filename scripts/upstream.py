@@ -24,7 +24,6 @@ the build container (which gets the checked sources and no network to them).
 import argparse
 import datetime as dt
 import hashlib
-import io
 import json
 import lzma
 import os
@@ -250,23 +249,36 @@ def download(url, dest):
 def aports(pkg, want, release, out):
     """Alpine's packaging (APKBUILD and patches) of pkg at the version the
     build image installed: the release's tag, or the branch head when the
-    branch has moved on since. Served over HTTPS by Alpine's GitLab; Alpine
-    signs its packages, not this tree, so its sha256 goes into SOURCES.txt."""
+    branch has moved on since. From Alpine's official GitHub mirror (its own
+    GitLab turns CI runners away); Alpine signs its packages, not this tree,
+    so the commit and the archive's sha256 go into SOURCES.txt."""
     branch = ".".join(release.split(".")[:2]) + "-stable"
     for ref in (f"v{release}", branch):
-        url = (f"https://gitlab.alpinelinux.org/alpine/aports/-/archive/{ref}/aports-{ref}.tar.gz"
-               f"?path=main/{pkg}")
-        data = get(url)
-        with tarfile.open(fileobj=io.BytesIO(data)) as t:
-            build = next(m for m in t.getmembers() if m.name.endswith(f"/main/{pkg}/APKBUILD"))
-            text = t.extractfile(build).read().decode()
-        ver = re.search(r"^pkgver=(\S+)", text, re.M)[1] + "-r" + re.search(r"^pkgrel=(\S+)", text, re.M)[1]
-        if ver == want:
+        with tempfile.TemporaryDirectory() as t:
+            d = os.path.join(t, "aports")
+            git = lambda *a: subprocess.run(["git", *a], cwd=t if a[0] == "clone" else d, check=True,
+                                            capture_output=True, text=True).stdout.strip()
+            try:
+                git("clone", "-q", "--depth", "1", "--branch", ref, "--filter=blob:none", "--sparse",
+                    "https://github.com/alpinelinux/aports.git", d)
+            except subprocess.CalledProcessError as e:
+                print(f"aports {ref}: {e.stderr.strip()}", file=sys.stderr)
+                continue
+            git("sparse-checkout", "set", f"main/{pkg}")
+            commit = git("rev-parse", "HEAD")
+            with open(os.path.join(d, "main", pkg, "APKBUILD")) as f:
+                text = f.read()
+            ver = re.search(r"^pkgver=(\S+)", text, re.M)[1] + "-r" + re.search(r"^pkgrel=(\S+)", text, re.M)[1]
+            if ver != want:
+                continue
             name = f"aports-{pkg}-{want}.tar.gz"
-            with open(os.path.join(out, name), "wb") as f:
-                f.write(data)
-            print(f"fetched Alpine's {pkg} {want} packaging ({ref})", file=sys.stderr)
-            return name, hashlib.sha256(data).hexdigest()
+            path = os.path.join(out, name)
+            with tarfile.open(path, "w:gz") as tar:
+                tar.add(os.path.join(d, "main", pkg), arcname=f"aports-{commit[:12]}/main/{pkg}")
+            with open(path, "rb") as f:
+                sha = hashlib.sha256(f.read()).hexdigest()
+            print(f"fetched Alpine's {pkg} {want} packaging ({ref}, {commit[:12]})", file=sys.stderr)
+            return name, sha, commit
     raise SystemExit(f"aports: no {pkg} {want} at v{release} or {branch}")
 
 
@@ -289,8 +301,8 @@ def fetch(tool, out, musl=None, musl_pkg=None, gcc_pkg=None, alpine_release=None
         manifest.append((os.path.basename(url), hashlib.sha256(data).hexdigest(), "keys/gcc.asc"))
         print(f"verified {os.path.basename(url)} (keys/gcc.asc)", file=sys.stderr)
         for pkg, want in (("musl", musl_pkg), ("gcc", gcc_pkg)):
-            name, sha = aports(pkg, want, alpine_release, out)
-            manifest.append((name, sha, "Alpine's aports over HTTPS"))
+            name, sha, commit = aports(pkg, want, alpine_release, out)
+            manifest.append((name, sha, f"Alpine's aports, commit {commit}"))
         with open(os.path.join(out, "alpine-packages"), "w") as f:
             f.write(f"musl-{musl_pkg}\nlibstdc++-{gcc_pkg}\nlibgcc-{gcc_pkg}\n")
     comps = TOOLS[tool]["components"]
