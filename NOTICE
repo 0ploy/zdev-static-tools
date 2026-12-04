@@ -14,12 +14,22 @@ nettle    LGPL-3.0-or-later OR GPL-2.0-or-later   https://www.lysator.liu.se/~ni
 GMP       LGPL-3.0-or-later OR GPL-2.0-or-later   https://gmplib.org/
 zlib      Zlib                                    https://zlib.net/
 musl      MIT                                     https://musl.libc.org/
+pi        MIT                                     https://github.com/earendil-works/pi
+Bun       MIT; its JavaScriptCore/WebKit LGPL-2   https://bun.sh/
 libstdc++ and libgcc_s (musl-runtime)
           GPL-3.0-or-later WITH GCC-exception-3.1 https://gcc.gnu.org/
 
 musl-runtime ships Alpine's builds of musl, libstdc++ and libgcc_s
 unchanged; its sources archive holds GCC's and musl's release tarballs and
 Alpine's packaging (APKBUILD and patches) of both at the shipped versions.
+
+The pi binaries are compiled with Bun (bun build --compile), so each one
+contains Bun's runtime unmodified, at the version BUN_VERSION in the release
+notes. Bun statically links JavaScriptCore and WebKit (LGPL-2); Bun's source
+and its patched WebKit are at https://github.com/oven-sh/bun (tag
+bun-v<BUN_VERSION>) and https://github.com/oven-sh/webkit, with Bun's
+instructions to relink in its LICENSE.md. With pi's source (in the sources
+archive) and scripts/build-pi.sh, pi can be rebuilt against a modified Bun.
 
 git is GPL-2.0-only, so everything linked into it must be compatible with
 that license: that is why git and curl use GnuTLS (and nettle and GMP under
