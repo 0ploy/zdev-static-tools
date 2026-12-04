@@ -14,6 +14,12 @@ nettle    LGPL-3.0-or-later OR GPL-2.0-or-later   https://www.lysator.liu.se/~ni
 GMP       LGPL-3.0-or-later OR GPL-2.0-or-later   https://gmplib.org/
 zlib      Zlib                                    https://zlib.net/
 musl      MIT                                     https://musl.libc.org/
+libstdc++ and libgcc_s (musl-runtime)
+          GPL-3.0-or-later WITH GCC-exception-3.1 https://gcc.gnu.org/
+
+musl-runtime ships Alpine's builds of musl, libstdc++ and libgcc_s
+unchanged; its sources archive holds GCC's and musl's release tarballs and
+Alpine's packaging (APKBUILD and patches) of both at the shipped versions.
 
 git is GPL-2.0-only, so everything linked into it must be compatible with
 that license: that is why git and curl use GnuTLS (and nettle and GMP under

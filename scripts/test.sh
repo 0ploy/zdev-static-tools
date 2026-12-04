@@ -4,6 +4,7 @@
 # handed in explicitly. In a glibc image (Debian slim, which has no CA
 # certificates of its own) and a musl one (the build image).
 #   test.sh bash <bash binary> | git <git tree> | curl <curl binary>
+#         | musl-runtime <build-runtime.sh out dir>
 # Needs docker and network (git clones over HTTPS, curl fetches a page).
 set -eu
 tool=$1 path=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
@@ -49,6 +50,18 @@ case "$tool" in
       /opt/t/curl -V | head -1 | grep -q "^curl $VERSION .*GnuTLS" || { /opt/t/curl -V; echo "want curl $VERSION on GnuTLS"; exit 1; }
       /opt/t/curl -fsS -o /dev/null https://curl.se/
       /opt/t/curl -fsS -o /dev/null --compressed https://github.com/'
+    ;;
+  musl-runtime)
+    # <path> is the build's out dir: runtime/ and the test program. Debian
+    # has no musl at all, bare Alpine no libstdc++: the runtime brings both.
+    mount="$path:/opt/t:ro"
+    script='
+      lib=/opt/t/runtime/lib
+      ld=$(ls $lib/ld-musl-*.so.1)
+      want=$(sed -n "s/^musl-\([0-9.]*\)-r.*/\1/p" /opt/t/runtime/PACKAGES)
+      $ld 2>&1 | grep -q "^Version $want$" || { $ld; echo "want musl $want"; exit 1; }
+      out=$($ld --library-path $lib /opt/t/test-hello)
+      [ "$out" = "libstdc++ ok" ] || { echo "test program printed: $out"; exit 1; }'
     ;;
   *) echo "unknown tool $tool" >&2; exit 2 ;;
 esac

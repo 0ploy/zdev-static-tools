@@ -14,10 +14,10 @@ commit=$(git rev-parse HEAD)
 image=$(sed -n 's/^ALPINE_IMAGE=//p' pins.env)
 subjects=""
 
-for tool in bash git curl; do
+for tool in bash git curl musl-runtime; do
   version=$(up version "$tool")
   inputs=$(up inputs "$tool")
-  case $tool in bash) group=bash ;; *) group=net ;; esac
+  case $tool in bash) group=bash ;; musl-runtime) group=runtime ;; *) group=net ;; esac
   src="$dist/sources-$group"
 
   # The latest release of this version, and whether it was built from the same inputs
@@ -34,7 +34,7 @@ for tool in bash git curl; do
 
   out=$(mktemp -d)
   case $tool in
-    git) cp "$dist"/git-linux-amd64.tar.gz "$dist"/git-linux-arm64.tar.gz "$out/" ;;
+    git | musl-runtime) cp "$dist/$tool-linux-amd64.tar.gz" "$dist/$tool-linux-arm64.tar.gz" "$out/" ;;
     *) cp "$dist/$tool-linux-amd64" "$dist/$tool-linux-arm64" "$out/" ;;
   esac
 
@@ -43,6 +43,8 @@ for tool in bash git curl; do
   s="$out/$tag-sources"
   mkdir -p "$s/upstream"
   musl=$(cat "$src/musl-version")
+  # musl-runtime's sources are all of its group's (GCC, musl, Alpine's patches)
+  [ "$tool" = musl-runtime ] && cp "$src"/* "$s/upstream/"
   for c in $(up components "$tool") musl; do
     case $c in
       bash) pat='bash-*.tar.gz* bash[0-9][0-9]-[0-9][0-9][0-9]*' ;;
@@ -67,6 +69,7 @@ for tool in bash git curl; do
     echo
     echo '```'
     up pins "$tool"
+    [ "$tool" = musl-runtime ] && sed 's/^/ALPINE_PACKAGE=/' "$src/alpine-packages"
     echo "ALPINE_IMAGE=$image"
     echo "MUSL=$musl"
     echo '```'

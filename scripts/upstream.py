@@ -24,6 +24,7 @@ the build container (which gets the checked sources and no network to them).
 import argparse
 import datetime as dt
 import hashlib
+import io
 import json
 import lzma
 import os
@@ -31,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -48,6 +50,9 @@ TOOLS = {
             "version": "{GIT_VERSION}"},
     "curl": {"group": "net", "components": ["zlib", "gmp", "nettle", "libtasn1", "gnutls", "curl"],
              "version": "{CURL_VERSION}"},
+    # Not built: the build image's musl loader, libstdc++ and libgcc_s,
+    # copied as Alpine ships them (scripts/build-runtime.sh).
+    "musl-runtime": {"group": "runtime", "components": [], "version": "{ALPINE_RELEASE}"},
 }
 
 VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+)*$")
@@ -242,10 +247,52 @@ def download(url, dest):
     return data
 
 
-def fetch(tool, out, musl=None):
+def aports(pkg, want, release, out):
+    """Alpine's packaging (APKBUILD and patches) of pkg at the version the
+    build image installed: the release's tag, or the branch head when the
+    branch has moved on since. Served over HTTPS by Alpine's GitLab; Alpine
+    signs its packages, not this tree, so its sha256 goes into SOURCES.txt."""
+    branch = ".".join(release.split(".")[:2]) + "-stable"
+    for ref in (f"v{release}", branch):
+        url = (f"https://gitlab.alpinelinux.org/alpine/aports/-/archive/{ref}/aports-{ref}.tar.gz"
+               f"?path=main/{pkg}")
+        data = get(url)
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            build = next(m for m in t.getmembers() if m.name.endswith(f"/main/{pkg}/APKBUILD"))
+            text = t.extractfile(build).read().decode()
+        ver = re.search(r"^pkgver=(\S+)", text, re.M)[1] + "-r" + re.search(r"^pkgrel=(\S+)", text, re.M)[1]
+        if ver == want:
+            name = f"aports-{pkg}-{want}.tar.gz"
+            with open(os.path.join(out, name), "wb") as f:
+                f.write(data)
+            print(f"fetched Alpine's {pkg} {want} packaging ({ref})", file=sys.stderr)
+            return name, hashlib.sha256(data).hexdigest()
+    raise SystemExit(f"aports: no {pkg} {want} at v{release} or {branch}")
+
+
+def fetch(tool, out, musl=None, musl_pkg=None, gcc_pkg=None, alpine_release=None):
     pins = read_pins()
     os.makedirs(out, exist_ok=True)
     manifest = []
+    if tool == "musl-runtime":
+        # The corresponding source of what is copied: upstream musl and GCC
+        # (libstdc++ and libgcc_s are GCC's), and Alpine's patches to both.
+        if not (musl_pkg and gcc_pkg and alpine_release):
+            raise SystemExit("musl-runtime needs --musl-pkg, --gcc-pkg and --alpine-release")
+        musl = musl_pkg.split("-r")[0]
+        gcc = gcc_pkg.split("-r")[0]
+        url = f"https://ftp.gnu.org/gnu/gcc/gcc-{gcc}/gcc-{gcc}.tar.xz"
+        path = os.path.join(out, os.path.basename(url))
+        data = download(url, path)
+        download(url + ".sig", path + ".sig")
+        gpgv("gcc", path + ".sig", path)
+        manifest.append((os.path.basename(url), hashlib.sha256(data).hexdigest(), "keys/gcc.asc"))
+        print(f"verified {os.path.basename(url)} (keys/gcc.asc)", file=sys.stderr)
+        for pkg, want in (("musl", musl_pkg), ("gcc", gcc_pkg)):
+            name, sha = aports(pkg, want, alpine_release, out)
+            manifest.append((name, sha, "Alpine's aports over HTTPS"))
+        with open(os.path.join(out, "alpine-packages"), "w") as f:
+            f.write(f"musl-{musl_pkg}\nlibstdc++-{gcc_pkg}\nlibgcc-{gcc_pkg}\n")
     comps = TOOLS[tool]["components"]
     for name in comps:
         c = COMPONENTS[name]
@@ -262,7 +309,7 @@ def fetch(tool, out, musl=None):
                     gpgv(c["key"], sig_path, raw.name)
             else:
                 gpgv(c["key"], sig_path, path)
-            manifest.append((fname, hashlib.sha256(data).hexdigest(), c["key"]))
+            manifest.append((fname, hashlib.sha256(data).hexdigest(), f"keys/{c['key']}.asc"))
             print(f"verified {fname} (keys/{c['key']}.asc)", file=sys.stderr)
     if musl:
         # Not built from here (the build links the image's musl), but part
@@ -272,11 +319,11 @@ def fetch(tool, out, musl=None):
         data = download(url, path)
         download(url + ".asc", path + ".asc")
         gpgv("musl", path + ".asc", path)
-        manifest.append((os.path.basename(url), hashlib.sha256(data).hexdigest(), "musl"))
+        manifest.append((os.path.basename(url), hashlib.sha256(data).hexdigest(), "keys/musl.asc"))
         print(f"verified {os.path.basename(url)} (keys/musl.asc)", file=sys.stderr)
     with open(os.path.join(out, "SOURCES.txt"), "w") as f:
-        for fname, sha, key in manifest:
-            f.write(f"{sha}  {fname}  (signature checked against keys/{key}.asc)\n")
+        for fname, sha, how in manifest:
+            f.write(f"{sha}  {fname}  ({how})\n")
 
 
 def validate():
@@ -378,6 +425,9 @@ def main():
     f.add_argument("tool", choices=TOOLS)
     f.add_argument("dir")
     f.add_argument("--musl")
+    f.add_argument("--musl-pkg", help="musl package version in the build image (musl-runtime)")
+    f.add_argument("--gcc-pkg", help="libstdc++ package version in the build image (musl-runtime)")
+    f.add_argument("--alpine-release", help="the build image's /etc/alpine-release (musl-runtime)")
     sub.add_parser("validate")
     v = sub.add_parser("verify-change")
     v.add_argument("base", help="pins.env of the branch the change goes into")
@@ -389,14 +439,16 @@ def main():
     if a.cmd == "check":
         print(json.dumps(check(a.cooldown_days, a.only), indent=2))
     elif a.cmd == "fetch":
-        fetch(a.tool, a.dir, a.musl)
+        fetch(a.tool, a.dir, a.musl, a.musl_pkg, a.gcc_pkg, a.alpine_release)
     elif a.cmd == "validate":
         validate()
     elif a.cmd == "verify-change":
         validate()
         verify_change(a.base, a.cooldown_days)
     elif a.cmd == "version":
-        print(TOOLS[a.tool]["version"].format(**read_pins()))
+        pins = read_pins()
+        pins["ALPINE_RELEASE"] = pins["ALPINE_IMAGE"].split(":", 1)[1].split("@")[0]
+        print(TOOLS[a.tool]["version"].format(**pins))
     elif a.cmd == "inputs":
         print(inputs(a.tool))
     elif a.cmd == "pins":
