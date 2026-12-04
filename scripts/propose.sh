@@ -60,4 +60,3 @@ $gate"
   fi
   echo "$title: #$num"
 done
-git checkout -q -
