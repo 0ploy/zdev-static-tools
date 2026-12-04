@@ -36,6 +36,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COOLDOWN_DAYS = 3
@@ -52,15 +53,21 @@ TOOLS = {
     # Not built: the build image's musl loader, libstdc++ and libgcc_s,
     # copied as Alpine ships them (scripts/build-runtime.sh).
     "musl-runtime": {"group": "runtime", "components": [], "version": "{ALPINE_RELEASE}"},
+    # pi's own Linux builds are glibc only: both variants from one source
+    # archive, compiled with Bun in Node (scripts/build-pi.sh).
+    "pi": {"group": "pi", "components": ["bun", "pi"], "version": "{PI_VERSION}", "image": "PI_BUILD_IMAGE"},
 }
 
 VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+)*$")
 PIN_SHAPES = {
     "ALPINE_IMAGE": re.compile(r"^alpine:[0-9.]+@sha256:[0-9a-f]{64}$"),
     "TEST_IMAGE": re.compile(r"^debian:[a-z]+-slim@sha256:[0-9a-f]{64}$"),
+    "PI_BUILD_IMAGE": re.compile(r"^node:[0-9.]+-[a-z]+-slim@sha256:[0-9a-f]{64}$"),
     "BASH_PATCHLEVEL": re.compile(r"^[0-9]{1,3}$"),
+    "PI_SOURCE_SHA256": re.compile(r"^[0-9a-f]{64}$"),
 }
-IMAGES = ("ALPINE_IMAGE", "TEST_IMAGE")
+IMAGES = ("ALPINE_IMAGE", "TEST_IMAGE", "PI_BUILD_IMAGE")
+EXTRA_PINS = ("PI_SOURCE_SHA256",)  # set together with a component's version
 
 
 def read_pins():
@@ -136,6 +143,43 @@ def gnutls_releases(url, pattern):
     return found
 
 
+def github_releases(repo, tag_pattern):
+    """{version: published} of a GitHub repository's releases (no drafts or
+    prereleases), versions from tags matching tag_pattern."""
+    found = {}
+    for r in json.loads(get(f"https://api.github.com/repos/{repo}/releases?per_page=50")):
+        m = re.fullmatch(tag_pattern, r["tag_name"])
+        if m and not r["draft"] and not r["prerelease"] and r.get("published_at"):
+            found[m[1]] = dt.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00"))
+    if not found:
+        raise SystemExit(f"github.com/{repo}: no release tags matching {tag_pattern!r}")
+    return found
+
+
+PI_REPO = "earendil-works/pi"
+
+
+def pi_source_sha256(version):
+    """The source archive's SHA-256 from the release's SHA256SUMS (pi signs
+    nothing; this is pinned when a version is proposed, so a file swapped
+    on the release later fails the build)."""
+    asset = f"pi-{version}-source.tar.gz"
+    sums = get(f"https://github.com/{PI_REPO}/releases/download/v{version}/SHA256SUMS").decode()
+    for line in sums.splitlines():
+        f = line.split()
+        if len(f) == 2 and f[1] == asset and re.fullmatch(r"[0-9a-f]{64}", f[0]):
+            return f[0]
+    raise SystemExit(f"pi {version}: SHA256SUMS has no {asset}")
+
+
+# Bun's Linux builds per Docker architecture and libc: the glibc one runs the
+# build, both are the bases --compile-executable-path makes pi from.
+BUN_BUILDS = {
+    ("amd64", "glibc"): "bun-linux-x64-baseline", ("amd64", "musl"): "bun-linux-x64-musl-baseline",
+    ("arm64", "glibc"): "bun-linux-aarch64", ("arm64", "musl"): "bun-linux-aarch64-musl",
+}
+
+
 # Each component: the pin it sets, where releases are listed, how a release
 # is downloaded and checked. "files" are (file URL, signature URL) pairs;
 # "signs" says what the signature covers when that isn't the file itself.
@@ -189,6 +233,15 @@ COMPONENTS = {
         "releases": lambda p: listing("https://ftp.gnu.org/gnu/gmp/", r"gmp-(\d+\.\d+\.\d+)\.tar\.xz"),
         "files": lambda p: [(f"https://ftp.gnu.org/gnu/gmp/gmp-{p['GMP_VERSION']}.tar.xz", ".sig")],
     },
+    "bun": {
+        "pin": "BUN_VERSION", "key": "bun", "fetch": "bun",
+        "releases": lambda p: github_releases("oven-sh/bun", r"bun-v(\d+\.\d+\.\d+)"),
+    },
+    "pi": {
+        "pin": "PI_VERSION", "fetch": "pi",
+        "releases": lambda p: github_releases(PI_REPO, r"v(\d+\.\d+\.\d+)"),
+        "extra": lambda v: {"PI_SOURCE_SHA256": pi_source_sha256(v)},
+    },
     "zlib": {
         "pin": "ZLIB_VERSION", "key": "zlib",
         "releases": lambda p: listing("https://zlib.net/fossils/", r"zlib-(\d+\.\d+(?:\.\d+)?)\.tar\.gz"),
@@ -224,6 +277,8 @@ def check(cooldown_days, only=None):
         if name == "bash":
             changes["BASH_PATCHLEVEL"] = "0"  # a new bash starts its own patch series
             major = True
+        if "extra" in c:
+            changes.update(c["extra"](new))
         proposals.append({"component": name, "from": cur, "to": new, "changes": changes,
                           "published": rel[new].strftime("%Y-%m-%d"), "review": major})
     return proposals
@@ -237,6 +292,60 @@ def gpgv(keyfile, sig, data):
         r = subprocess.run(["gpgv", "--keyring", ring, sig, data], capture_output=True, text=True)
         if r.returncode != 0:
             raise SystemExit(f"{os.path.basename(data)}: signature check against keys/{keyfile}.asc failed:\n{r.stderr}")
+
+
+def gpgv_clearsigned(keyfile, path):
+    """The text of a clear-signed file, only if its signature verifies."""
+    with tempfile.TemporaryDirectory() as t:
+        ring, text = os.path.join(t, "keyring.gpg"), os.path.join(t, "verified")
+        with open(os.path.join(ROOT, "keys", keyfile + ".asc"), "rb") as k, open(ring, "wb") as out:
+            subprocess.run(["gpg", "--batch", "--dearmor"], stdin=k, stdout=out, check=True)
+        r = subprocess.run(["gpgv", "--keyring", ring, "--output", text, path], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SystemExit(f"{os.path.basename(path)}: signature check against keys/{keyfile}.asc failed:\n{r.stderr}")
+        with open(text) as f:
+            return f.read()
+
+
+def fetch_bun(pins, out, arch):
+    """Bun's glibc and musl builds for arch, checked against its signed
+    SHASUMS256.txt, unpacked to bun-glibc/bun and bun-musl/bun."""
+    v = pins["BUN_VERSION"]
+    base = f"https://github.com/oven-sh/bun/releases/download/bun-v{v}"
+    asc = os.path.join(out, "SHASUMS256.txt.asc")
+    download(f"{base}/SHASUMS256.txt.asc", asc)
+    sums = {f[1]: f[0] for f in (l.split() for l in gpgv_clearsigned("bun", asc).splitlines()) if len(f) == 2}
+    entries = [("SHASUMS256.txt.asc", hashlib.sha256(open(asc, "rb").read()).hexdigest(), "keys/bun.asc")]
+    for libc in ("glibc", "musl"):
+        name = BUN_BUILDS[(arch, libc)] + ".zip"
+        data = download(f"{base}/{name}", os.path.join(out, name))
+        sha = hashlib.sha256(data).hexdigest()
+        if sums.get(name) != sha:
+            raise SystemExit(f"{name}: not the file Bun's signed SHASUMS256.txt names")
+        d = os.path.join(out, f"bun-{libc}")
+        os.makedirs(d, exist_ok=True)
+        with zipfile.ZipFile(os.path.join(out, name)) as z:
+            member = next(n for n in z.namelist() if n.endswith("/bun"))
+            with z.open(member) as src, open(os.path.join(d, "bun"), "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        os.chmod(os.path.join(d, "bun"), 0o755)
+        entries.append((name, sha, "Bun's SHASUMS256.txt, keys/bun.asc"))
+        print(f"verified {name} (keys/bun.asc)", file=sys.stderr)
+    return entries
+
+
+def fetch_pi(pins, out, arch):
+    v = pins["PI_VERSION"]
+    name = f"pi-{v}-source.tar.gz"
+    data = download(f"https://github.com/{PI_REPO}/releases/download/v{v}/{name}", os.path.join(out, name))
+    sha = hashlib.sha256(data).hexdigest()
+    if sha != pins["PI_SOURCE_SHA256"]:
+        raise SystemExit(f"{name}: sha256 {sha}, pinned {pins['PI_SOURCE_SHA256']}")
+    print(f"verified {name} (PI_SOURCE_SHA256)", file=sys.stderr)
+    return [(name, sha, "PI_SOURCE_SHA256 in pins.env")]
+
+
+FETCHERS = {"bun": fetch_bun, "pi": fetch_pi}
 
 
 def download(url, dest):
@@ -282,7 +391,7 @@ def aports(pkg, want, release, out):
     raise SystemExit(f"aports: no {pkg} {want} at v{release} or {branch}")
 
 
-def fetch(tool, out, musl=None, musl_pkg=None, gcc_pkg=None, alpine_release=None):
+def fetch(tool, out, musl=None, musl_pkg=None, gcc_pkg=None, alpine_release=None, arch=None):
     pins = read_pins()
     os.makedirs(out, exist_ok=True)
     manifest = []
@@ -308,6 +417,11 @@ def fetch(tool, out, musl=None, musl_pkg=None, gcc_pkg=None, alpine_release=None
     comps = TOOLS[tool]["components"]
     for name in comps:
         c = COMPONENTS[name]
+        if "fetch" in c:
+            if not arch:
+                raise SystemExit(f"{tool} needs --arch")
+            manifest += FETCHERS[c["fetch"]](pins, out, arch)
+            continue
         for url, sig in c["files"](pins):
             fname = os.path.basename(url)
             sig_url = url + sig if sig.startswith(".") else sig
@@ -349,7 +463,10 @@ def validate():
     for k in IMAGES:
         if not PIN_SHAPES[k].match(pins.get(k, "")):
             bad.append(f"{k}={pins.get(k)!r} (must be the official image, pinned by digest)")
-    known = {c["pin"] for c in COMPONENTS.values()} | set(IMAGES)
+    for k in EXTRA_PINS:
+        if not PIN_SHAPES[k].match(pins.get(k, "")):
+            bad.append(f"{k}={pins.get(k)!r}")
+    known = {c["pin"] for c in COMPONENTS.values()} | set(IMAGES) | set(EXTRA_PINS)
     bad += [f"{k} (unknown pin)" for k in pins if k not in known]
     if bad:
         raise SystemExit("pins.env: " + "; ".join(bad))
@@ -384,10 +501,25 @@ def verify_change(base_file, cooldown_days):
     old, new = base.get("TEST_IMAGE", ""), pins.get("TEST_IMAGE", "")
     if old and new and old != new and tag(old) != tag(new):
         bad.append(f"TEST_IMAGE: {tag(old)} -> {tag(new)} is another Debian release")
+    # node:24.22.3-bookworm-slim: the version may move up, the Debian release not
+    old, new = base.get("PI_BUILD_IMAGE", ""), pins.get("PI_BUILD_IMAGE", "")
+    if old and new and old != new:
+        (ov, _, orest), (nv, _, nrest) = tag(old).partition("-"), tag(new).partition("-")
+        if vtuple(nv) < vtuple(ov):
+            bad.append(f"PI_BUILD_IMAGE: {old} -> {new} is a downgrade")
+        if orest != nrest:
+            bad.append(f"PI_BUILD_IMAGE: {orest} -> {nrest} is another Debian release")
+    # The pinned pi archive moves only with pi's version, to the hash pi's
+    # release publishes for it
+    if base.get("PI_SOURCE_SHA256") != pins.get("PI_SOURCE_SHA256"):
+        if base.get("PI_VERSION") == pins.get("PI_VERSION"):
+            bad.append("PI_SOURCE_SHA256 changed without a new PI_VERSION")
+        elif pins.get("PI_SOURCE_SHA256") != pi_source_sha256(pins["PI_VERSION"]):
+            bad.append(f"PI_SOURCE_SHA256 is not what pi {pins['PI_VERSION']}'s SHA256SUMS says")
     for name, c in COMPONENTS.items():
         k = c["pin"]
         old, new = base.get(k), pins.get(k)
-        if old == new:
+        if old == new or old is None or new is None:  # added or removed: reported above
             continue
         new_bash = k == "BASH_PATCHLEVEL" and base.get("BASH_VERSION") != pins.get("BASH_VERSION")
         if vtuple(new) < vtuple(old) and not new_bash:
@@ -405,11 +537,14 @@ def verify_change(base_file, cooldown_days):
 
 
 def tool_pins(tool):
-    """The pins.env lines TOOL's components are built from."""
+    """The pins.env lines TOOL is built from: its components and its build image."""
     pins = read_pins()
     names = [COMPONENTS[c]["pin"] for c in TOOLS[tool]["components"]]
     if "bash" in TOOLS[tool]["components"]:
         names.append("BASH_PATCHLEVEL")
+    if "pi" in TOOLS[tool]["components"]:
+        names.append("PI_SOURCE_SHA256")
+    names.append(TOOLS[tool].get("image", "ALPINE_IMAGE"))
     return [f"{n}={pins[n]}" for n in names]
 
 
@@ -421,7 +556,6 @@ def inputs(tool):
     h = hashlib.sha256()
     for line in tool_pins(tool):
         h.update(f"{line}\n".encode())
-    h.update(f"ALPINE_IMAGE={pins['ALPINE_IMAGE']}\n".encode())
     with open(os.path.join(ROOT, "scripts", f"build-{TOOLS[tool]['group']}.sh"), "rb") as f:
         h.update(f.read())
     return h.hexdigest()[:16]
@@ -440,23 +574,26 @@ def main():
     f.add_argument("--musl-pkg", help="musl package version in the build image (musl-runtime)")
     f.add_argument("--gcc-pkg", help="libstdc++ package version in the build image (musl-runtime)")
     f.add_argument("--alpine-release", help="the build image's /etc/alpine-release (musl-runtime)")
+    f.add_argument("--arch", choices=("amd64", "arm64"), help="the runner's architecture (pi: Bun's builds)")
     sub.add_parser("validate")
     v = sub.add_parser("verify-change")
     v.add_argument("base", help="pins.env of the branch the change goes into")
     v.add_argument("--cooldown-days", type=float, default=COOLDOWN_DAYS)
-    for name in ("version", "inputs", "components", "pins"):
+    for name in ("version", "inputs", "components", "pins", "image"):
         s = sub.add_parser(name)
         s.add_argument("tool", choices=TOOLS)
     a = ap.parse_args()
     if a.cmd == "check":
         print(json.dumps(check(a.cooldown_days, a.only), indent=2))
     elif a.cmd == "fetch":
-        fetch(a.tool, a.dir, a.musl, a.musl_pkg, a.gcc_pkg, a.alpine_release)
+        fetch(a.tool, a.dir, a.musl, a.musl_pkg, a.gcc_pkg, a.alpine_release, a.arch)
     elif a.cmd == "validate":
         validate()
     elif a.cmd == "verify-change":
         validate()
         verify_change(a.base, a.cooldown_days)
+    elif a.cmd == "image":
+        print(read_pins()[TOOLS[a.tool].get("image", "ALPINE_IMAGE")])
     elif a.cmd == "version":
         pins = read_pins()
         pins["ALPINE_RELEASE"] = pins["ALPINE_IMAGE"].split(":", 1)[1].split("@")[0]

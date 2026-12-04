@@ -4,7 +4,7 @@
 # handed in explicitly. In a glibc image (Debian slim, which has no CA
 # certificates of its own) and a musl one (the build image).
 #   test.sh bash <bash binary> | git <git tree> | curl <curl binary>
-#         | musl-runtime <build-runtime.sh out dir>
+#         | musl-runtime <build-runtime.sh out dir> | pi <build-pi.sh out dir>
 # Needs docker and network (git clones over HTTPS, curl fetches a page).
 set -eu
 tool=$1 path=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
@@ -63,6 +63,20 @@ case "$tool" in
       out=$($ld --library-path $lib /opt/t/test-hello)
       [ "$out" = "libstdc++ ok" ] || { echo "test program printed: $out"; exit 1; }'
     ;;
+  pi)
+    # <path> is the build's out dir (pi/glibc, pi/musl). The musl build gets
+    # the C++ runtime as zdev gives it: Alpine's libstdc++ and libgcc_s (what
+    # musl-runtime ships), on LD_LIBRARY_PATH for pi alone.
+    # (owned by the caller, so the cleanup can remove them on Linux too)
+    docker run --rm -v "$work:/w" -e OWNER="$(id -u):$(id -g)" "$alpine" sh -c \
+      'apk add -q libstdc++ >/dev/null && mkdir /w/lib && cp -L /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /w/lib/ && chmod -R a+rX /w/lib && chown -R "$OWNER" /w/lib'
+    mount="$path/pi:/opt/t:ro"
+    extra="-v $work/lib:/opt/lib:ro"
+    script='
+      if [ -e /lib/ld-musl-*.so.1 ]; then p=/opt/t/musl/pi; export LD_LIBRARY_PATH=/opt/lib; else p=/opt/t/glibc/pi; fi
+      v=$($p --version 2>&1 | head -1)
+      case "$v" in *"$VERSION"*) ;; *) echo "pi reports $v, want $VERSION"; exit 1 ;; esac'
+    ;;
   *) echo "unknown tool $tool" >&2; exit 2 ;;
 esac
 
@@ -74,7 +88,7 @@ for image in "$debian" "$alpine"; do
     -e GIT_CONFIG_KEY_0=http.sslCAInfo -e GIT_CONFIG_VALUE_0=/etc/zdev/ca.pem \
     -e GIT_CONFIG_KEY_1=user.name -e GIT_CONFIG_VALUE_1=test \
     -e GIT_CONFIG_KEY_2=user.email -e GIT_CONFIG_VALUE_2=test@example.com \
-    -v "$work/ca.pem:/etc/zdev/ca.pem:ro" -v "$mount" \
+    -v "$work/ca.pem:/etc/zdev/ca.pem:ro" -v "$mount" ${extra:-} \
     "$image" sh -euc "$script"
 done
 echo "$tool $version: ok"

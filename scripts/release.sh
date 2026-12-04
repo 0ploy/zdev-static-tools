@@ -14,10 +14,10 @@ commit=$(git rev-parse HEAD)
 image=$(sed -n 's/^ALPINE_IMAGE=//p' pins.env)
 subjects=""
 
-for tool in bash git curl musl-runtime; do
+for tool in bash git curl musl-runtime pi; do
   version=$(up version "$tool")
   inputs=$(up inputs "$tool")
-  case $tool in bash) group=bash ;; musl-runtime) group=runtime ;; *) group=net ;; esac
+  case $tool in bash) group=bash ;; musl-runtime) group=runtime ;; pi) group=pi ;; *) group=net ;; esac
   src="$dist/sources-$group"
 
   # The latest release of this version, and whether it was built from the same inputs
@@ -35,6 +35,7 @@ for tool in bash git curl musl-runtime; do
   out=$(mktemp -d)
   case $tool in
     git | musl-runtime) cp "$dist/$tool-linux-amd64.tar.gz" "$dist/$tool-linux-arm64.tar.gz" "$out/" ;;
+    pi) cp "$dist"/pi-linux-*-glibc.tar.gz "$dist"/pi-linux-*-musl.tar.gz "$out/" ;;
     *) cp "$dist/$tool-linux-amd64" "$dist/$tool-linux-arm64" "$out/" ;;
   esac
 
@@ -48,6 +49,8 @@ for tool in bash git curl musl-runtime; do
   for c in $(up components "$tool") musl; do
     case $c in
       bash) pat='bash-*.tar.gz* bash[0-9][0-9]-[0-9][0-9][0-9]*' ;;
+      bun) pat='SHASUMS256.txt.asc' ;; # its builds are binaries, see NOTICE
+      pi) pat='pi-*-source.tar.gz' ;;
       *) pat="$c-*" ;;
     esac
     for p in $pat; do
@@ -65,13 +68,12 @@ for tool in bash git curl musl-runtime; do
   (cd "$out" && sha256sum -- * >checksums.txt)
 
   {
-    echo "Static $tool $version for Linux (amd64, arm64), built from signature-checked upstream sources by [this commit](https://github.com/$GITHUB_REPOSITORY/commit/$commit)."
+    echo "Static $tool $version for Linux (amd64, arm64), built from upstream sources checked by signature or pinned hash, by [this commit](https://github.com/$GITHUB_REPOSITORY/commit/$commit)."
     echo
     echo '```'
     up pins "$tool"
     [ "$tool" = musl-runtime ] && sed 's/^/ALPINE_PACKAGE=/' "$src/alpine-packages"
-    echo "ALPINE_IMAGE=$image"
-    echo "MUSL=$musl"
+    [ "$tool" = pi ] || echo "MUSL=$musl"
     echo '```'
     echo
     echo "Verify: \`sha256sum -c checksums.txt\` and \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`."
