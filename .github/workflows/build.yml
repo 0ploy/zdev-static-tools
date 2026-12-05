@@ -76,11 +76,7 @@ jobs:
             case $tool in
               git) tar -C out/git -czf dist/git-linux-${{ matrix.arch }}.tar.gz . ;;
               musl-runtime) tar -C out/runtime -czf dist/musl-runtime-linux-${{ matrix.arch }}.tar.gz . ;;
-              pi)
-                for libc in glibc musl; do
-                  tar -C out/pi/$libc -czf dist/pi-linux-${{ matrix.arch }}-$libc.tar.gz .
-                done
-                ;;
+              pi) tar -C out/pi -czf dist/pi-linux-${{ matrix.arch }}.tar.gz . ;;
               *) cp out/$tool dist/$tool-linux-${{ matrix.arch }} ;;
             esac
           done

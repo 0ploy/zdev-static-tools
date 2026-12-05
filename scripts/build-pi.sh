@@ -1,13 +1,14 @@
 #!/bin/sh
-# Builds pi for glibc and musl in the Node build image, like pi's own release
-# workflow (bundled model catalog), from one source archive.
+# Builds pi for musl in the Node build image, like pi's own release workflow
+# (bundled model catalog). One build serves every image: on a glibc system it
+# runs once musl's loader is at /lib/ld-musl-<arch>.so.1 (musl-runtime has it).
 #   build-pi.sh <sources> <out>
 # <sources> holds what scripts/upstream.py fetched and checked: pi's source
 # archive and Bun's builds for this architecture (bun-glibc/bun runs the
-# build; it and bun-musl/bun are the bases of the two binaries, so nothing is
-# downloaded unchecked). Writes <out>/pi/glibc and <out>/pi/musl: the binary
-# and the files pi expects next to it. No launcher: a musl pi needs
-# libstdc++ and libgcc_s (musl-runtime has them), which the user provides.
+# build, bun-musl/bun is the base of the binary, so nothing is downloaded
+# unchecked). Writes <out>/pi: the binary and the files pi expects next to it.
+# No launcher: pi needs musl's loader, libstdc++ and libgcc_s (musl-runtime
+# has them), which the user provides.
 set -eu
 src=$1 out=$2
 
@@ -29,23 +30,19 @@ run npm ci --ignore-scripts --no-audit --no-fund
 echo ">>> build"
 run npm run build:offline
 cd packages/coding-agent
-for libc in glibc musl; do
-  echo ">>> pi ($libc)"
-  o="$out/pi/$libc"
-  mkdir -p "$o"
-  target="bun-linux-$barch"
-  [ "$libc" = musl ] && target="$target-musl"
-  [ "$barch" = x64 ] && target="$target-baseline"
-  run bun build --compile --compile-executable-path="$src/bun-$libc/bun" --target="$target" \
-    --no-compile-autoload-bunfig --no-compile-autoload-dotenv --compile-autoload-package-json \
-    ./dist/bun/cli.js ./src/utils/image-resize-worker.ts ./src/extensions/codemode/worker.ts \
-    --outfile "$o/pi"
-  cp package.json README.md CHANGELOG.md ../../node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm "$o/"
-  mkdir -p "$o/theme" "$o/assets" "$o/native/linux/prebuilds"
-  cp dist/modes/interactive/theme/*.json "$o/theme/"
-  cp dist/modes/interactive/assets/* "$o/assets/"
-  cp -r dist/core/export-html docs examples "$o/"
-  cp -R "../tui/native/linux/prebuilds/linux-$barch" "$o/native/linux/prebuilds/"
-done
-"$out/pi/glibc/pi" --version
+echo ">>> pi"
+o="$out/pi"
+mkdir -p "$o"
+target="bun-linux-$barch-musl"
+[ "$barch" = x64 ] && target="$target-baseline"
+run bun build --compile --compile-executable-path="$src/bun-musl/bun" --target="$target" \
+  --no-compile-autoload-bunfig --no-compile-autoload-dotenv --compile-autoload-package-json \
+  ./dist/bun/cli.js ./src/utils/image-resize-worker.ts ./src/extensions/codemode/worker.ts \
+  --outfile "$o/pi"
+cp package.json README.md CHANGELOG.md ../../node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm "$o/"
+mkdir -p "$o/theme" "$o/assets" "$o/native/linux/prebuilds"
+cp dist/modes/interactive/theme/*.json "$o/theme/"
+cp dist/modes/interactive/assets/* "$o/assets/"
+cp -r dist/core/export-html docs examples "$o/"
+cp -R "../tui/native/linux/prebuilds/linux-$barch" "$o/native/linux/prebuilds/"
 chown -R "$(stat -c %u:%g "$out")" "$out/pi"

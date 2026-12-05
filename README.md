@@ -10,7 +10,7 @@ They exist for zdev's agent sandboxes, but run on any Linux.
 | bash | `bash-linux-<arch>` |
 | git | `git-linux-<arch>.tar.gz`: a tree (`bin/git`, `libexec/git-core`, `share`) that runs from wherever it is unpacked; client only |
 | curl | `curl-linux-<arch>` |
-| pi | `pi-linux-<arch>-glibc.tar.gz`, `pi-linux-<arch>-musl.tar.gz`: [pi](https://github.com/earendil-works/pi) compiled with Bun for both libc variants from one source archive; the musl build needs libstdc++ and libgcc_s (musl-runtime has them) |
+| pi | `pi-linux-<arch>.tar.gz`: [pi](https://github.com/earendil-works/pi) compiled with Bun for musl; it needs musl's loader at `/lib/ld-musl-<arch>.so.1` and libstdc++ and libgcc_s (musl-runtime has all three), and then runs on glibc systems too |
 | musl-runtime | `musl-runtime-linux-<arch>.tar.gz`: musl's loader, libstdc++ and libgcc_s, copied from the Alpine build image as Alpine ships them (not built here), for musl programs on systems without them |
 
 git and curl use GnuTLS and read CA certificates from
