@@ -18,14 +18,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { group: bash, tools: bash, fetch: bash, arch: amd64, runner: ubuntu-24.04 }
-          - { group: bash, tools: bash, fetch: bash, arch: arm64, runner: ubuntu-24.04-arm }
-          - { group: net, tools: git curl, fetch: git, arch: amd64, runner: ubuntu-24.04 }
-          - { group: net, tools: git curl, fetch: git, arch: arm64, runner: ubuntu-24.04-arm }
-          - { group: runtime, tools: musl-runtime, fetch: musl-runtime, arch: amd64, runner: ubuntu-24.04 }
-          - { group: runtime, tools: musl-runtime, fetch: musl-runtime, arch: arm64, runner: ubuntu-24.04-arm }
-          - { group: pi, tools: pi, fetch: pi, arch: amd64, runner: ubuntu-24.04 }
-          - { group: pi, tools: pi, fetch: pi, arch: arm64, runner: ubuntu-24.04-arm }
+          - { group: bash, tools: bash, fetch: bash, arch: amd64, runner: ubuntu-26.04 }
+          - { group: bash, tools: bash, fetch: bash, arch: arm64, runner: ubuntu-26.04-arm }
+          - { group: net, tools: git curl, fetch: git, arch: amd64, runner: ubuntu-26.04 }
+          - { group: net, tools: git curl, fetch: git, arch: arm64, runner: ubuntu-26.04-arm }
+          - { group: runtime, tools: musl-runtime, fetch: musl-runtime, arch: amd64, runner: ubuntu-26.04 }
+          - { group: runtime, tools: musl-runtime, fetch: musl-runtime, arch: arm64, runner: ubuntu-26.04-arm }
+          - { group: pi, tools: pi, fetch: pi, arch: amd64, runner: ubuntu-26.04 }
+          - { group: pi, tools: pi, fetch: pi, arch: arm64, runner: ubuntu-26.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
