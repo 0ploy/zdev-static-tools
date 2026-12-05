@@ -64,16 +64,20 @@ case "$tool" in
       [ "$out" = "libstdc++ ok" ] || { echo "test program printed: $out"; exit 1; }'
     ;;
   pi)
-    # <path> is the build's out dir (pi/glibc, pi/musl). The musl build gets
-    # the C++ runtime as zdev gives it: Alpine's libstdc++ and libgcc_s (what
-    # musl-runtime ships), on LD_LIBRARY_PATH for pi alone.
-    # (owned by the caller, so the cleanup can remove them on Linux too)
+    # <path> is the build's out dir (pi/). pi runs as zdev runs it: musl's
+    # loader at its path (on Debian bind-mounted there, as zdev copies it into
+    # the sandbox) and Alpine's libstdc++ and libgcc_s (what musl-runtime
+    # ships) on LD_LIBRARY_PATH for pi alone. Copies owned by the caller, so
+    # the cleanup can remove them on Linux too.
     docker run --rm -v "$work:/w" -e OWNER="$(id -u):$(id -g)" "$alpine" sh -c \
-      'apk add -q libstdc++ >/dev/null && mkdir /w/lib && cp -L /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /w/lib/ && chmod -R a+rX /w/lib && chown -R "$OWNER" /w/lib'
+      'apk add -q libstdc++ >/dev/null && mkdir /w/lib && cp -L /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /lib/ld-musl-*.so.1 /w/lib/ && chmod -R a+rX /w/lib && chown -R "$OWNER" /w/lib'
+    ld=$(cd "$work/lib" && ls ld-musl-*.so.1)
     mount="$path/pi:/opt/t:ro"
     extra="-v $work/lib:/opt/lib:ro"
+    loader="-v $work/lib/$ld:/lib/$ld:ro -v $work/lib/$ld:/lib/libc.musl-${ld#ld-musl-}:ro"
     script='
-      if [ -e /lib/ld-musl-*.so.1 ]; then p=/opt/t/musl/pi; export LD_LIBRARY_PATH=/opt/lib; else p=/opt/t/glibc/pi; fi
+      export LD_LIBRARY_PATH=/opt/lib
+      p=/opt/t/pi
       v=$($p --version 2>&1 | head -1)
       case "$v" in *"$VERSION"*) ;; *) echo "pi reports $v, want $VERSION"; exit 1 ;; esac'
     ;;
@@ -82,13 +86,15 @@ esac
 
 for image in "$debian" "$alpine"; do
   echo ">>> $tool in $image"
+  mounts=""
+  [ "$image" = "$debian" ] && mounts="${loader:-}"
   docker run --rm --user 1000:1000 -e HOME=/tmp -e VERSION="$version" \
     -e CURL_CA_BUNDLE=/etc/zdev/ca.pem \
     -e GIT_CONFIG_COUNT=3 \
     -e GIT_CONFIG_KEY_0=http.sslCAInfo -e GIT_CONFIG_VALUE_0=/etc/zdev/ca.pem \
     -e GIT_CONFIG_KEY_1=user.name -e GIT_CONFIG_VALUE_1=test \
     -e GIT_CONFIG_KEY_2=user.email -e GIT_CONFIG_VALUE_2=test@example.com \
-    -v "$work/ca.pem:/etc/zdev/ca.pem:ro" -v "$mount" ${extra:-} \
+    -v "$work/ca.pem:/etc/zdev/ca.pem:ro" -v "$mount" ${extra:-} $mounts \
     "$image" sh -euc "$script"
 done
 echo "$tool $version: ok"

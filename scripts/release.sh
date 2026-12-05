@@ -34,8 +34,7 @@ for tool in bash git curl musl-runtime pi; do
 
   out=$(mktemp -d)
   case $tool in
-    git | musl-runtime) cp "$dist/$tool-linux-amd64.tar.gz" "$dist/$tool-linux-arm64.tar.gz" "$out/" ;;
-    pi) cp "$dist"/pi-linux-*-glibc.tar.gz "$dist"/pi-linux-*-musl.tar.gz "$out/" ;;
+    git | musl-runtime | pi) cp "$dist/$tool-linux-amd64.tar.gz" "$dist/$tool-linux-arm64.tar.gz" "$out/" ;;
     *) cp "$dist/$tool-linux-amd64" "$dist/$tool-linux-arm64" "$out/" ;;
   esac
 
