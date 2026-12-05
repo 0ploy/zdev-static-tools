@@ -14,16 +14,16 @@ commit=$(git rev-parse HEAD)
 image=$(sed -n 's/^ALPINE_IMAGE=//p' pins.env)
 subjects=""
 
-for tool in bash git curl; do
+for tool in bash git curl musl-runtime pi; do
   version=$(up version "$tool")
   inputs=$(up inputs "$tool")
-  case $tool in bash) group=bash ;; *) group=net ;; esac
+  case $tool in bash) group=bash ;; musl-runtime) group=runtime ;; pi) group=pi ;; *) group=net ;; esac
   src="$dist/sources-$group"
 
   # The latest release of this version, and whether it was built from the same inputs
-  last=$(gh release list --limit 200 --json tagName --jq '.[].tagName' |
+  last=$(gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' |
     grep -E "^$tool-$(echo "$version" | sed 's/\./\\./g')-[0-9]+$" | sort -t- -k3 -n | tail -1 || true)
-  if [ -n "$last" ] && gh release view "$last" --json body --jq .body | grep -q "^inputs: $inputs$"; then
+  if [ -n "$last" ] && gh release view "$last" -R "$GITHUB_REPOSITORY" --json body --jq .body | grep -q "^inputs: $inputs$"; then
     echo "$tool $version: unchanged since $last"
     continue
   fi
@@ -34,7 +34,7 @@ for tool in bash git curl; do
 
   out=$(mktemp -d)
   case $tool in
-    git) cp "$dist"/git-linux-amd64.tar.gz "$dist"/git-linux-arm64.tar.gz "$out/" ;;
+    git | musl-runtime | pi) cp "$dist/$tool-linux-amd64.tar.gz" "$dist/$tool-linux-arm64.tar.gz" "$out/" ;;
     *) cp "$dist/$tool-linux-amd64" "$dist/$tool-linux-arm64" "$out/" ;;
   esac
 
@@ -43,9 +43,13 @@ for tool in bash git curl; do
   s="$out/$tag-sources"
   mkdir -p "$s/upstream"
   musl=$(cat "$src/musl-version")
+  # musl-runtime's sources are all of its group's (GCC, musl, Alpine's patches)
+  [ "$tool" = musl-runtime ] && cp "$src"/* "$s/upstream/"
   for c in $(up components "$tool") musl; do
     case $c in
       bash) pat='bash-*.tar.gz* bash[0-9][0-9]-[0-9][0-9][0-9]*' ;;
+      bun) pat='SHASUMS256.txt.asc' ;; # its builds are binaries, see NOTICE
+      pi) pat='pi-*-source.tar.gz' ;;
       *) pat="$c-*" ;;
     esac
     for p in $pat; do
@@ -63,12 +67,12 @@ for tool in bash git curl; do
   (cd "$out" && sha256sum -- * >checksums.txt)
 
   {
-    echo "Static $tool $version for Linux (amd64, arm64), built from signature-checked upstream sources by [this commit](https://github.com/$GITHUB_REPOSITORY/commit/$commit)."
+    echo "Static $tool $version for Linux (amd64, arm64), built from upstream sources checked by signature or pinned hash, by [this commit](https://github.com/$GITHUB_REPOSITORY/commit/$commit)."
     echo
     echo '```'
     up pins "$tool"
-    echo "ALPINE_IMAGE=$image"
-    echo "MUSL=$musl"
+    [ "$tool" = musl-runtime ] && sed 's/^/ALPINE_PACKAGE=/' "$src/alpine-packages"
+    [ "$tool" = pi ] || echo "MUSL=$musl"
     echo '```'
     echo
     echo "Verify: \`sha256sum -c checksums.txt\` and \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`."
@@ -77,7 +81,7 @@ for tool in bash git curl; do
     echo "inputs: $inputs"
   } >"$out/notes.md"
 
-  (cd "$out" && gh release create "$tag" --target "$commit" --title "$tool $version ($n)" \
+  (cd "$out" && gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$commit" --title "$tool $version ($n)" \
     --notes-file notes.md $(ls | grep -v '^notes.md$'))
   for f in "$out"/*; do
     case $f in */notes.md | */checksums.txt) ;; *) subjects="$subjects$f

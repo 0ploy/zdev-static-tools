@@ -18,10 +18,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { group: bash, tools: bash, fetch: bash, arch: amd64, runner: ubuntu-24.04 }
-          - { group: bash, tools: bash, fetch: bash, arch: arm64, runner: ubuntu-24.04-arm }
-          - { group: net, tools: git curl, fetch: git, arch: amd64, runner: ubuntu-24.04 }
-          - { group: net, tools: git curl, fetch: git, arch: arm64, runner: ubuntu-24.04-arm }
+          - { group: bash, tools: bash, fetch: bash, arch: amd64, runner: ubuntu-26.04 }
+          - { group: bash, tools: bash, fetch: bash, arch: arm64, runner: ubuntu-26.04-arm }
+          - { group: net, tools: git curl, fetch: git, arch: amd64, runner: ubuntu-26.04 }
+          - { group: net, tools: git curl, fetch: git, arch: arm64, runner: ubuntu-26.04-arm }
+          - { group: runtime, tools: musl-runtime, fetch: musl-runtime, arch: amd64, runner: ubuntu-26.04 }
+          - { group: runtime, tools: musl-runtime, fetch: musl-runtime, arch: arm64, runner: ubuntu-26.04-arm }
+          - { group: pi, tools: pi, fetch: pi, arch: amd64, runner: ubuntu-26.04 }
+          - { group: pi, tools: pi, fetch: pi, arch: arm64, runner: ubuntu-26.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,14 +35,20 @@ jobs:
         run: |
           python3 scripts/upstream.py validate
           image=$(sed -n 's/^ALPINE_IMAGE=//p' pins.env)
-          musl=$(docker run --rm "$image" sh -c 'apk info -v 2>/dev/null' | sed -n 's/^musl-\([0-9.]*\)-r[0-9]*$/\1/p')
-          test -n "$musl"
-          echo "$musl" > musl-version
-          python3 scripts/upstream.py fetch ${{ matrix.fetch }} src --musl "$musl"
+          # What the build image has (and installs): its musl is linked into
+          # every binary, and musl-runtime copies its libraries
+          docker run --rm "$image" sh -c 'apk add -q libstdc++ >/dev/null 2>&1; apk info -v 2>/dev/null; cat /etc/alpine-release' > image-packages
+          muslpkg=$(sed -n 's/^musl-\([0-9.]*-r[0-9]*\)$/\1/p' image-packages)
+          gccpkg=$(sed -n 's/^libstdc++-\([0-9.]*-r[0-9]*\)$/\1/p' image-packages)
+          release=$(tail -1 image-packages)
+          test -n "$muslpkg" && test -n "$gccpkg" && test -n "$release"
+          echo "${muslpkg%-r*}" > musl-version
+          python3 scripts/upstream.py fetch ${{ matrix.fetch }} src --musl "${muslpkg%-r*}" \
+            --musl-pkg "$muslpkg" --gcc-pkg "$gccpkg" --alpine-release "$release" --arch ${{ matrix.arch }}
 
       - name: Build
         run: |
-          image=$(sed -n 's/^ALPINE_IMAGE=//p' pins.env)
+          image=$(python3 scripts/upstream.py image ${{ matrix.fetch }})
           mkdir out
           docker run --rm -v "$PWD/src:/src:ro" -v "$PWD/out:/out" -v "$PWD/scripts:/scripts:ro" \
             "$image" sh /scripts/build-${{ matrix.group }}.sh /src /out
@@ -46,7 +56,16 @@ jobs:
       - name: Test
         run: |
           for tool in ${{ matrix.tools }}; do
-            case $tool in git) path=out/git ;; *) path=out/$tool ;; esac
+            case $tool in
+              git) path=out/git ;;
+              pi) path=out ;;
+              musl-runtime)
+                path=out
+                # the copied libraries must be the versions whose source was fetched
+                diff out/runtime/PACKAGES <(sort src/alpine-packages)
+                ;;
+              *) path=out/$tool ;;
+            esac
             scripts/test.sh "$tool" "$path"
           done
 
@@ -56,6 +75,8 @@ jobs:
           for tool in ${{ matrix.tools }}; do
             case $tool in
               git) tar -C out/git -czf dist/git-linux-${{ matrix.arch }}.tar.gz . ;;
+              musl-runtime) tar -C out/runtime -czf dist/musl-runtime-linux-${{ matrix.arch }}.tar.gz . ;;
+              pi) tar -C out/pi -czf dist/pi-linux-${{ matrix.arch }}.tar.gz . ;;
               *) cp out/$tool dist/$tool-linux-${{ matrix.arch }} ;;
             esac
           done
