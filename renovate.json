@@ -1,33 +1,74 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Self-hosted from .github/workflows/renovate.yml. Only the build image (pins.env) and the workflows' actions; the upstream sources are scripts/upstream.py's.",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
-  "enabledManagers": ["github-actions", "custom.regex"],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "custom.regex"
+  ],
   "timezone": "Europe/Berlin",
-  "labels": ["dependencies"],
+  "labels": [
+    "dependencies"
+  ],
   "minimumReleaseAge": "3 days",
   "customManagers": [
     {
       "customType": "regex",
       "description": "The build and test images in pins.env, pinned by digest",
-      "managerFilePatterns": ["/^pins\\.env$/"],
+      "managerFilePatterns": [
+        "/^pins\\.env$/"
+      ],
       "matchStrings": [
         "# renovate: datasource=docker\\n[A-Z_]+_IMAGE=(?<depName>[^:]+):(?<currentValue>[^@]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The build matrix's runners (runner: ubuntu-26.04 / ubuntu-26.04-arm), which the github-actions manager doesn't see",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/build\\.yml$/"
+      ],
+      "matchStrings": [
+        "runner: (?<depName>ubuntu)-(?<currentValue>\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-runners"
     }
   ],
   "packageRules": [
     {
       "description": "Image digests and minor versions merge once CI passes; a major waits for a review",
-      "matchManagers": ["custom.regex"],
-      "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin"
+      ],
       "automerge": true,
-      "platformAutomerge": true
+      "platformAutomerge": true,
+      "matchFileNames": [
+        "pins.env"
+      ]
     },
     {
       "description": "Action updates change workflows: a code owner reviews them",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Runner updates change workflows: a code owner reviews them, all runners in one pull request",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "groupName": "GitHub runners",
       "automerge": false
     }
   ]
